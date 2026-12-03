@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Admin panel: the 5s poll wiped a PIN being typed (and reset the duration
+  selector); unchanged rows now keep their DOM node. Pending PINs are also
+  listed oldest first instead of in a random order on each poll.
+
 ## [0.1.8] - 2026-10-27
 
 ### Fixed

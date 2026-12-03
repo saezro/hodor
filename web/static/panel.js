@@ -365,6 +365,39 @@
     });
   }
 
+  // ---- Polled lists ---------------------------------------------------
+
+  // Lists holding something the admin can be halfway through (a PIN being
+  // typed, a duration being picked) must survive the 5s poll. Rows whose
+  // data did not change keep their DOM node, so value, focus and caret are
+  // untouched; only new, changed or gone rows are rebuilt. Rows are matched
+  // by their full JSON, so a changed item always gets a fresh row.
+  function syncRows(list, items, build) {
+    var old = {};
+    Array.prototype.slice.call(list.children).forEach(function (node) {
+      var key = node._rowKey;
+      if (key !== undefined && !old[key]) old[key] = node;
+      else list.removeChild(node);
+    });
+    var rows = items.map(function (item) {
+      var key = JSON.stringify(item);
+      var row = old[key];
+      if (row) delete old[key];
+      else { row = build(item); row._rowKey = key; }
+      return row;
+    });
+    Object.keys(old).forEach(function (key) { list.removeChild(old[key]); });
+    // Moving a node drops its focus, so the focused row stays where it is
+    // and the others are placed around it.
+    var focused = rows.filter(function (row) { return row.contains(document.activeElement); })[0];
+    var at = rows.indexOf(focused);
+    rows.forEach(function (row, i) {
+      if (row === focused) return;
+      if (i < at) list.insertBefore(row, focused);
+      else list.appendChild(row);
+    });
+  }
+
   // ---- Services -----------------------------------------------------
 
   function emptyServicesState() {
@@ -379,12 +412,12 @@
   function renderServices(services) {
     var list = document.getElementById("services-list");
     list.setAttribute("aria-busy", "false");
-    list.innerHTML = "";
     if (!services.length) {
+      list.innerHTML = "";
       list.appendChild(emptyServicesState());
       return;
     }
-    services.forEach(function (svc) {
+    syncRows(list, services, function (svc) {
       var meta = svc.open
         ? (svc.until ? STR.until + " " + fmtTime(svc.until) : STR.forever) + (svc.opened_by ? " · " + STR.by + " " + svc.opened_by : "")
         : (svc.group ? STR.group + ": " + svc.group : svc.mode);
@@ -421,7 +454,7 @@
         el("span", { class: "badge " + (svc.open ? "open" : "closed"), text: svc.open ? STR.open : STR.closed }),
         actions
       ]);
-      list.appendChild(row);
+      return row;
     });
   }
 
@@ -434,14 +467,19 @@
   function renderPins(pins) {
     var list = document.getElementById("pins-list");
     list.setAttribute("aria-busy", "false");
-    list.innerHTML = "";
     document.getElementById("pins-count").hidden = pins.length === 0;
     document.getElementById("pins-count").textContent = String(pins.length);
     if (!pins.length) {
+      list.innerHTML = "";
       list.appendChild(el("div", { class: "empty", text: STR.noPins }));
       return;
     }
-    pins.forEach(function (p) {
+    // The server lists pending PINs in no particular order; sort them so
+    // rows do not swap places under the admin's fingers on every poll.
+    pins = pins.slice().sort(function (a, b) {
+      return (Date.parse(a.created_at) - Date.parse(b.created_at)) || (a.session_id < b.session_id ? -1 : 1);
+    });
+    syncRows(list, pins, function (p) {
       // The pending-PIN list never carries the raw 6-digit code (it would
       // defeat the point of a PIN); the admin reads it off the TV screen
       // and types it here to approve that specific pairing.
@@ -466,7 +504,7 @@
         ]),
         el("div", { class: "actions" }, [codeInput, approveBtn])
       ]);
-      list.appendChild(row);
+      return row;
     });
   }
 
