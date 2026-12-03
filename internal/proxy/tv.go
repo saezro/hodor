@@ -46,9 +46,18 @@ func tvPinLimitKey(ip net.IP) string {
 // closed page, since the device visits https://<host>/tv.
 func (s *Server) handleTV(w http.ResponseWriter, r *http.Request) {
 	cfg := s.cfg()
-	svc := s.lookupHost(cfg, r.Host)
+	svc, alt := s.lookupTarget(cfg, r.Host)
 	if svc == nil {
 		http.NotFound(w, r)
+		return
+	}
+	if alt {
+		// The alternate entry never pairs devices: no PIN is created and
+		// no pairing page is served, so a PIN or pass can't be obtained
+		// through it and carried to the main entry. The request is
+		// handled like any other path (closed page, the upstream's own
+		// /tv if it is open, or its per-path rule).
+		s.handleDefault(w, r)
 		return
 	}
 
@@ -111,6 +120,8 @@ func (s *Server) handleTVStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cfg := s.cfg()
+	// lookupHost never resolves an alternate host, so polling through the
+	// alternate entry never issues a pass (and leaves the PIN unconsumed).
 	svc := s.lookupHost(cfg, r.Host)
 	if svc == nil || svc.Name != entry.Service {
 		writeJSON(w, map[string]any{"approved": false})

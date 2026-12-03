@@ -319,6 +319,21 @@ be silently blocked by the browser. panel.js reads the island by id.
         <span id="svc-bypass-label"></span>
       </label>
       <p class="field-hint" id="svc-bypass-hint"></p>
+      <div class="field">
+        <label for="svc-alt-hosts" id="svc-alt-hosts-label"></label>
+        <input id="svc-alt-hosts" type="text" autocomplete="off" aria-describedby="svc-alt-hosts-hint">
+        <p class="field-hint" id="svc-alt-hosts-hint"></p>
+      </div>
+      <div class="field">
+        <label for="svc-alt-label" id="svc-alt-label-label"></label>
+        <input id="svc-alt-label" type="text" maxlength="32" autocomplete="off" aria-describedby="svc-alt-label-hint">
+        <p class="field-hint" id="svc-alt-label-hint"></p>
+      </div>
+      <div class="field">
+        <label for="svc-alt-desc" id="svc-alt-desc-label"></label>
+        <textarea id="svc-alt-desc" rows="3" maxlength="500" aria-describedby="svc-alt-desc-hint"></textarea>
+        <p class="field-hint" id="svc-alt-desc-hint"></p>
+      </div>
       <p class="field-error" id="service-form-error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button type="button" id="service-cancel-btn"></button>

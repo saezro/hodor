@@ -11,7 +11,7 @@ import (
 // Host header to a configured service, then applies that service's mode.
 func (s *Server) handleDefault(w http.ResponseWriter, r *http.Request) {
 	cfg := s.cfg()
-	svc := s.lookupHost(cfg, r.Host)
+	svc, alt := s.lookupTarget(cfg, r.Host)
 	if svc == nil {
 		http.NotFound(w, r)
 		return
@@ -32,9 +32,19 @@ func (s *Server) handleDefault(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		if access != config.AccessPublic && !s.allowed(r, svc) {
-			s.renderClosedFor(cfg, w, svc)
-			return
+		if access != config.AccessPublic {
+			// The alternate entry has its own switch and ignores device
+			// passes altogether, whatever pass_bypasses_closed says.
+			ok := false
+			if alt {
+				ok = s.alternateOpen(svc)
+			} else {
+				ok = s.allowed(r, svc)
+			}
+			if !ok {
+				s.renderClosedFor(cfg, w, svc)
+				return
+			}
 		}
 		rp := s.routingFor(cfg).reverseProxy[svc.Name]
 		if rp == nil {
@@ -53,7 +63,7 @@ func (s *Server) handleDefault(w http.ResponseWriter, r *http.Request) {
 // /.hodor/* to hodor (see docs).
 func (s *Server) handleClosed(w http.ResponseWriter, r *http.Request) {
 	cfg := s.cfg()
-	svc := s.lookupHost(cfg, r.Host)
+	svc, _ := s.lookupTarget(cfg, r.Host)
 	if svc == nil {
 		http.NotFound(w, r)
 		return

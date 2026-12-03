@@ -58,6 +58,19 @@ services:
       - path: /admin
         access: deny              # always 404, even with a pass
 
+# Alternate entry (optional, proxy mode only): a second set of hosts for
+# the same service, same upstream and path rules, with its own always-timed
+# switch that is opened from the panel. See README.md "Alternate entry".
+#
+#  - name: games
+#    hosts: [games.example.com]
+#    mode: proxy
+#    upstream: http://games:8080
+#    alternate:
+#      hosts: [games.direct.example.com]
+#      label: Plan B
+#      description: Another address for when the usual one fails. Open it only while needed.
+
 # Scoped API keys for the versioned /api/v1 endpoints (embeddable
 # button, etc.). Generate with `hodor key new --name foo --services
 # jellyfin --actions open,close,status`; only the sha256 hash is stored

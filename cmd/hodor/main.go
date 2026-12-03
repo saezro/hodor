@@ -161,23 +161,6 @@ func randomHex(n int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// liveKeys returns the state keys and service names currently in c,
-// for state.Store.PurgeAbsent and pin.Manager.PurgeAbsent: a state key is
-// svc.Group when set (state is shared across a group), else svc.Name.
-func liveKeys(c *config.Config) (stateKeys, serviceNames map[string]bool) {
-	stateKeys = make(map[string]bool, len(c.Services))
-	serviceNames = make(map[string]bool, len(c.Services))
-	for _, svc := range c.Services {
-		serviceNames[svc.Name] = true
-		key := svc.Name
-		if svc.Group != "" {
-			key = svc.Group
-		}
-		stateKeys[key] = true
-	}
-	return stateKeys, serviceNames
-}
-
 func configPath(fs *flag.FlagSet) *string {
 	def := os.Getenv("HODOR_CONFIG")
 	if def == "" {
@@ -221,7 +204,7 @@ func cmdServe(args []string) error {
 	// while hodor was stopped would otherwise have its stale open/expiry
 	// state and device passes loaded right back in on this startup; purge
 	// it against the config we just read before anything else touches st.
-	stateKeys, serviceNames := liveKeys(cfg)
+	stateKeys, serviceNames := cfg.StateKeys()
 	if err := st.PurgeAbsent(stateKeys, serviceNames); err != nil {
 		return fmt.Errorf("state: purge: %w", err)
 	}
@@ -239,7 +222,7 @@ func cmdServe(args []string) error {
 	// in-memory+persisted state the old one left behind instead of
 	// starting closed and pass-less.
 	live.OnSwap(func(_, next *config.Config) {
-		stateKeys, serviceNames := liveKeys(next)
+		stateKeys, serviceNames := next.StateKeys()
 		if err := st.PurgeAbsent(stateKeys, serviceNames); err != nil {
 			logger.Error("state: purge absent services failed", "err", err)
 		}

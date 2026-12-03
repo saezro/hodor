@@ -169,6 +169,30 @@ services:
 - Request paths are normalized (`.`/`..` resolved, double slashes collapsed) before matching, so a path like `/vendor/../admin` is evaluated as `/admin`.
 - In `forwardAuth` mode the path/method come from the `X-Forwarded-Uri`/`X-Forwarded-Method` headers your reverse proxy sends to `GET /auth`, honored only from `public.trusted_proxies` — same trust boundary as `X-Forwarded-Host`/`-Proto` above.
 
+### Alternate entry
+
+A `proxy` service can have a second way in: extra hosts that reach the **same upstream under the same path rules**, but gated by their **own** switch, which is always timed and can only be opened from the admin panel. Typical use: a second hostname that does not go through whatever sits in front of the main one, kept shut except for the time it is needed.
+
+```yaml
+services:
+  - name: geo
+    hosts: [geo.example.com]
+    mode: proxy
+    upstream: http://geo:8080
+    alternate:
+      hosts: [geo.direct.example.com]  # must not be used by any other service, main or alternate
+      label: Plan B                    # optional, up to 32 characters; default "Alternate"/"Alternativa"
+      description: >                   # optional, up to 500 characters, plain text under the service
+        Another address for when the usual one fails. Open it only while needed.
+```
+
+- The panel shows a second button, duration selector and open/closed badge **in the service's own row**, with the description underneath. A service without `alternate` looks exactly as before.
+- Its state is independent: opening or closing the main entry (or its group) never touches it, and the other way round; it never shares a group switch.
+- It always expires: `POST /api/services/{name}/alternate/open` needs `{"for": "1h"}`, one of the configured `durations` (anything else, no duration or "until closed" is a `400`); `.../alternate/close` closes it. The scoped `/api/v1` keys, `hodor open` and `hodor close` cannot reach it.
+- Device passes never count on an alternate host while it is closed, whatever `pass_bypasses_closed` says, and `/tv` never hands out a PIN there, so nothing obtained through it can be carried to the main entry.
+- Removing `alternate` from the configuration drops its state: adding it back later starts closed.
+- `mode: forwardauth` services cannot have one (hodor does not see their traffic).
+
 ## API keys
 
 For a custom button or dashboard that opens/closes a service without visiting the panel, mint a scoped key:

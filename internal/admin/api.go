@@ -16,12 +16,7 @@ func (s *Server) handleCSRF(w http.ResponseWriter, _ *http.Request) {
 
 // stateKey mirrors internal/proxy.stateKey: grouped services share one
 // switch, keyed by group name.
-func stateKey(svc *config.Service) string {
-	if svc.Group != "" {
-		return svc.Group
-	}
-	return svc.Name
-}
+func stateKey(svc *config.Service) string { return svc.StateKey() }
 
 // resolveKey resolves a CLI/API argument that may be a service name or a
 // group name to the state-store key to act on.
@@ -57,6 +52,7 @@ func (s *Server) handleServicesList(w http.ResponseWriter, _ *http.Request) {
 			v.Until = &until
 		}
 		v.OpenedBy = st.OpenedBy
+		v.Alternate = s.alternateView(svc)
 		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -80,6 +76,96 @@ func (s *Server) handleServiceClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.closeService(w, key)
+}
+
+// alternateView is the alternate-entry part of GET /api/services, nil for a
+// service without one.
+func (s *Server) alternateView(svc *config.Service) *AlternateView {
+	if svc.Alternate == nil {
+		return nil
+	}
+	st, _ := s.state.Get(svc.AlternateKey())
+	v := &AlternateView{
+		Label:       svc.Alternate.Label,
+		Description: svc.Alternate.Description,
+		Hosts:       svc.Alternate.Hosts,
+		Open:        st.Open,
+		OpenedBy:    st.OpenedBy,
+	}
+	if st.Open && !st.Until.IsZero() {
+		until := st.Until
+		v.Until = &until
+	}
+	return v
+}
+
+// alternateService finds the service named name that has an alternate
+// entry. Only an exact service name matches: never a group, and never a
+// state key, so the alternate switch is reachable only through the
+// dedicated panel endpoints below.
+func (s *Server) alternateService(name string) (*config.Service, bool) {
+	cfg := s.cfg()
+	for i := range cfg.Services {
+		if cfg.Services[i].Name == name && cfg.Services[i].Alternate != nil {
+			return &cfg.Services[i], true
+		}
+	}
+	return nil, false
+}
+
+// handleAlternateOpen answers POST /api/services/{name}/alternate/open. The
+// alternate entry is always timed: a missing, empty or non-positive "for"
+// is a 400, never "until closed", and so is any duration outside the
+// configured durations.
+func (s *Server) handleAlternateOpen(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.alternateService(r.PathValue("name"))
+	if !ok {
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: "unknown service or no alternate entry"})
+		return
+	}
+	var req OpenRequest
+	if r.ContentLength != 0 {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	dur, err := time.ParseDuration(req.For)
+	if req.For == "" || err != nil || dur <= 0 {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "the alternate entry needs a positive duration"})
+		return
+	}
+	// Only the durations the panel offers (config durations) are accepted,
+	// compared as parsed values ("60m" is "1h"): the alternate entry has no
+	// other legitimate client, and this bounds how long it can stay open.
+	if !s.allowedDuration(dur) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "duration is not one of the configured durations"})
+		return
+	}
+	key := svc.AlternateKey()
+	if err := s.state.Open(key, dur, s.actorLabel(r)); err != nil {
+		s.log.Error("alternate open failed", "key", key, "err", err)
+		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "could not open"})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// allowedDuration reports whether d equals one of the configured durations.
+func (s *Server) allowedDuration(d time.Duration) bool {
+	for _, c := range s.cfg().ParsedDurations {
+		if c == d {
+			return true
+		}
+	}
+	return false
+}
+
+// handleAlternateClose answers POST /api/services/{name}/alternate/close.
+func (s *Server) handleAlternateClose(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.alternateService(r.PathValue("name"))
+	if !ok {
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: "unknown service or no alternate entry"})
+		return
+	}
+	s.closeService(w, svc.AlternateKey())
 }
 
 // openService opens the state entry identified by key (a resolved

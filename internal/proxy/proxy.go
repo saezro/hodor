@@ -27,7 +27,13 @@ import (
 type routing struct {
 	cfg           *config.Config
 	hostToService map[string]*config.Service
-	reverseProxy  map[string]*httputil.ReverseProxy
+	// altHostToService maps alternate-entry hosts to their service. It is
+	// kept apart from hostToService on purpose: every code path that looks
+	// a host up through lookupHost (/auth, /tv pairing, device passes)
+	// never sees an alternate host, and only the handlers that explicitly
+	// ask for it (lookupTarget) do.
+	altHostToService map[string]*config.Service
+	reverseProxy     map[string]*httputil.ReverseProxy
 }
 
 // Server is the public-listener HTTP handler.
@@ -96,14 +102,20 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 // table.
 func (s *Server) buildRouting(cfg *config.Config) (*routing, error) {
 	rt := &routing{
-		cfg:           cfg,
-		hostToService: make(map[string]*config.Service),
-		reverseProxy:  make(map[string]*httputil.ReverseProxy),
+		cfg:              cfg,
+		hostToService:    make(map[string]*config.Service),
+		altHostToService: make(map[string]*config.Service),
+		reverseProxy:     make(map[string]*httputil.ReverseProxy),
 	}
 	for i := range cfg.Services {
 		svc := &cfg.Services[i]
 		for _, h := range svc.Hosts {
-			rt.hostToService[h] = svc
+			rt.hostToService[config.NormalizeHost(h)] = svc
+		}
+		if svc.Alternate != nil && svc.Mode == config.ModeProxy {
+			for _, h := range svc.Alternate.Hosts {
+				rt.altHostToService[config.NormalizeHost(h)] = svc
+			}
 		}
 		if svc.Mode == config.ModeProxy {
 			u, err := url.Parse(svc.Upstream)
@@ -137,31 +149,64 @@ func (s *Server) routingFor(cfg *config.Config) *routing {
 		if prev := s.routingPtr.Load(); prev != nil {
 			return prev
 		}
-		return &routing{cfg: cfg, hostToService: map[string]*config.Service{}, reverseProxy: map[string]*httputil.ReverseProxy{}}
+		return &routing{cfg: cfg, hostToService: map[string]*config.Service{}, altHostToService: map[string]*config.Service{}, reverseProxy: map[string]*httputil.ReverseProxy{}}
 	}
 	return rt
 }
 
 // lookupHost finds the configured service for a Host header value,
-// stripping any port. cfg must be the config already read for this
-// request (via s.cfg()), so the lookup and any routing table built from
-// it (e.g. the reverse proxy) stay consistent even if a reload/save
-// swaps the live config mid-request.
+// stripping any port and ignoring case. It resolves the service's normal
+// hosts only: an alternate host is not found here (see lookupTarget), so
+// pairing, device passes and /auth can never be reached through it. cfg
+// must be the config already read for this request (via s.cfg()), so the
+// lookup and any routing table built from it (e.g. the reverse proxy)
+// stay consistent even if a reload/save swaps the live config mid-request.
 func (s *Server) lookupHost(cfg *config.Config, host string) *config.Service {
+	return s.routingFor(cfg).hostToService[hostKey(host)]
+}
+
+// lookupTarget is lookupHost plus the alternate entry: alt is true when
+// host is one of the service's alternate hosts.
+func (s *Server) lookupTarget(cfg *config.Config, host string) (svc *config.Service, alt bool) {
+	rt := s.routingFor(cfg)
+	key := hostKey(host)
+	if svc := rt.hostToService[key]; svc != nil {
+		return svc, false
+	}
+	if svc := rt.altHostToService[key]; svc != nil {
+		return svc, true
+	}
+	return nil, false
+}
+
+// hostKey reduces a Host header value to its routing key: no port, lower case.
+func hostKey(host string) string {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	return s.routingFor(cfg).hostToService[host]
+	return config.NormalizeHost(host)
 }
 
 // stateKey returns the state-store key for a service: its group name if
 // it belongs to one (so grouped services share one open/closed switch),
 // otherwise its own name.
-func stateKey(s *config.Service) string {
-	if s.Group != "" {
-		return s.Group
+func stateKey(s *config.Service) string { return s.StateKey() }
+
+// alternateOpen reports whether svc's alternate entry is open right now.
+// It never reads the main/group switch (the two are independent) and
+// requires an expiry: an entry open without one (only possible through a
+// hand-edited state file, since the panel always sends a duration) counts
+// as closed.
+func (s *Server) alternateOpen(svc *config.Service) bool {
+	if svc.Alternate == nil {
+		return false
 	}
-	return s.Name
+	key := svc.AlternateKey()
+	if !s.state.IsOpen(key) {
+		return false
+	}
+	st, ok := s.state.Get(key)
+	return ok && st.Open && !st.Until.IsZero()
 }
 
 // hasValidPass reports whether r carries a valid, non-revoked device

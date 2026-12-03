@@ -27,6 +27,10 @@
       confirmRevoke: "Revoke this pass? The device will be signed out.",
       pinCodeLabel: "PIN code", durationLabel: "Duration",
       created: "created", expires: "expires", since: "since",
+      altDefault: "Alternate", altClose: "Close", altOpenAria: "Open for",
+      svcAltHosts: "Alternate hosts", svcAltHostsHint: "Optional second way in to this service, with its own open/close switch that is always timed. Comma-separated hosts; they must not be used by any other service. Proxy mode only.",
+      svcAltLabel: "Alternate button label", svcAltLabelHint: "Short text for its button (up to 32 characters). Empty = \"Alternate\".",
+      svcAltDesc: "Alternate description", svcAltDescHint: "Shown under the service in the panel: what this entry is for (up to 500 characters).",
       // Settings tab (services/durations/keys/reload) — see render in
       // panel.js below; kept out of the Go template/i18n.go on purpose.
       base: "base", overlay: "overlay",
@@ -107,6 +111,10 @@
       confirmRevoke: "¿Revocar este pase? El dispositivo quedará desconectado.",
       pinCodeLabel: "Código PIN", durationLabel: "Duración",
       created: "creado", expires: "caduca", since: "desde",
+      altDefault: "Alternativa", altClose: "Cerrar", altOpenAria: "Abrir durante",
+      svcAltHosts: "Hosts de la entrada alternativa", svcAltHostsHint: "Segunda forma de entrar a este servicio, con su propio interruptor, que siempre caduca. Hosts separados por comas; no pueden estar en uso por otro servicio. Solo en modo proxy.",
+      svcAltLabel: "Texto del botón alternativo", svcAltLabelHint: "Texto corto de su botón (hasta 32 caracteres). Vacío = «Alternativa».",
+      svcAltDesc: "Descripción de la alternativa", svcAltDescHint: "Se ve bajo el servicio en el panel: para qué sirve esta entrada (hasta 500 caracteres).",
       base: "base", overlay: "overlay",
       svcHeading: "Servicios", svcAdd: "Añadir servicio", svcEdit: "Editar", svcDelete: "Eliminar",
       svcAddTitle: "Añadir servicio", svcEditTitle: "Editar servicio",
@@ -410,6 +418,10 @@
   }
 
   function renderServices(services) {
+    altLabels = {};
+    services.forEach(function (svc) {
+      if (svc.alternate) altLabels[svc.name] = svc.alternate.label || STR.altDefault;
+    });
     var list = document.getElementById("services-list");
     list.setAttribute("aria-busy", "false");
     if (!services.length) {
@@ -454,8 +466,59 @@
         el("span", { class: "badge " + (svc.open ? "open" : "closed"), text: svc.open ? STR.open : STR.closed }),
         actions
       ]);
+      if (svc.alternate) row.appendChild(alternateBlock(svc));
       return row;
     });
+  }
+
+  // Label of each service's alternate entry, for phrasing its events.
+  var altLabels = {};
+
+  // The alternate entry lives inside the service's own row: its own
+  // duration selector and button (always timed, so there is no "until
+  // closed" choice), its own open/closed badge and, underneath, the
+  // description as plain text (textContent, never HTML).
+  function alternateBlock(svc) {
+    var alt = svc.alternate;
+    var label = alt.label || STR.altDefault;
+    var url = "/api/services/" + encodeURIComponent(svc.name) + "/alternate/";
+
+    var durSelect = el("select", { "aria-label": STR.altOpenAria + " · " + label }, DURATIONS.map(function (d) {
+      return el("option", { value: d, text: d });
+    }));
+    var openBtn = el("button", { class: "alt-open", type: "button", text: label });
+    openBtn.addEventListener("click", function () {
+      openBtn.disabled = true;
+      api(url + "open", { method: "POST", body: { for: durSelect.value } })
+        .then(function () { toast(svc.title + " · " + label + " — " + STR.opened); loadServices(); loadEvents(); })
+        .catch(function (e) { toast(e.message || STR.failed, true); })
+        .finally(function () { openBtn.disabled = false; });
+    });
+    var closeBtn = el("button", { class: "danger", type: "button", text: STR.altClose + " · " + label });
+    closeBtn.addEventListener("click", function () {
+      closeBtn.disabled = true;
+      api(url + "close", { method: "POST" })
+        .then(function () { toast(svc.title + " · " + label + " — " + STR.wasClosed); loadServices(); loadEvents(); })
+        .catch(function (e) { toast(e.message || STR.failed, true); })
+        .finally(function () { closeBtn.disabled = false; });
+    });
+
+    var meta = alt.open
+      ? (alt.until ? STR.until + " " + fmtTime(alt.until) : "") + (alt.opened_by ? (alt.until ? " · " : "") + STR.by + " " + alt.opened_by : "")
+      : (alt.hosts || []).join(", ");
+
+    var block = el("div", { class: "alt-block" }, [
+      el("div", { class: "alt-head" }, [
+        el("div", { class: "row-main" }, [
+          el("span", { class: "alt-label", text: label }),
+          el("span", { class: "meta", text: meta })
+        ]),
+        el("span", { class: "badge " + (alt.open ? "open" : "closed"), text: alt.open ? STR.open : STR.closed }),
+        el("div", { class: "actions" }, alt.open ? [closeBtn] : [durSelect, openBtn])
+      ])
+    ]);
+    if (alt.description) block.appendChild(el("p", { class: "alt-desc", text: alt.description }));
+    return block;
   }
 
   function loadServices() {
@@ -559,6 +622,12 @@
   function formatEvent(message) {
     var parts = (message || "").split(":");
     var svc = parts[1];
+    // The alternate entry's switch is keyed "alt/<service>" (see
+    // config.AlternateKeyPrefix): show it as "<service> · <label>".
+    if (svc && svc.indexOf("alt/") === 0) {
+      var base = svc.slice(4);
+      svc = base + " · " + (altLabels[base] || STR.altDefault);
+    }
     switch (parts[0]) {
       case "opened":
         var by = parts.slice(2).join(":");
@@ -687,6 +756,12 @@
     document.getElementById("svc-accent-label").textContent = STR.svcAccent;
     document.getElementById("svc-message-label").textContent = STR.svcMessage;
     document.getElementById("svc-bypass-label").textContent = STR.svcBypass;
+    document.getElementById("svc-alt-hosts-label").textContent = STR.svcAltHosts;
+    document.getElementById("svc-alt-hosts-hint").textContent = STR.svcAltHostsHint;
+    document.getElementById("svc-alt-label-label").textContent = STR.svcAltLabel;
+    document.getElementById("svc-alt-label-hint").textContent = STR.svcAltLabelHint;
+    document.getElementById("svc-alt-desc-label").textContent = STR.svcAltDesc;
+    document.getElementById("svc-alt-desc-hint").textContent = STR.svcAltDescHint;
     document.getElementById("svc-name-hint").textContent = STR.svcNameHint;
     document.getElementById("svc-title-hint").textContent = STR.svcTitleHint;
     document.getElementById("svc-hosts-hint").textContent = STR.svcHostsHint;
@@ -745,6 +820,10 @@
     document.getElementById("svc-accent").value = svc ? svc.accent_color || "" : "";
     document.getElementById("svc-message").value = svc ? svc.message || "" : "";
     document.getElementById("svc-bypass").checked = !svc || svc.pass_bypasses_closed !== false;
+    var alt = svc && svc.alternate ? svc.alternate : null;
+    document.getElementById("svc-alt-hosts").value = alt ? (alt.hosts || []).join(", ") : "";
+    document.getElementById("svc-alt-label").value = alt ? alt.label || "" : "";
+    document.getElementById("svc-alt-desc").value = alt ? alt.description || "" : "";
     serviceDialog.showModal();
   }
 
@@ -776,6 +855,16 @@
     // explicit false would override the base default, not just leave it
     // alone, so "unchecked" here means "don't set it" rather than "off".
     body.pass_bypasses_closed = document.getElementById("svc-bypass").checked;
+    // The alternate entry is saved with the rest of the service (the PUT
+    // replaces it wholesale); no alternate hosts = no alternate entry.
+    var altHosts = splitList(document.getElementById("svc-alt-hosts").value);
+    if (altHosts.length) {
+      body.alternate = {
+        hosts: altHosts,
+        label: document.getElementById("svc-alt-label").value.trim(),
+        description: document.getElementById("svc-alt-desc").value.trim()
+      };
+    }
 
     var saveBtn = document.getElementById("service-save-btn");
     saveBtn.disabled = true;

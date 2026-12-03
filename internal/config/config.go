@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -130,6 +132,10 @@ type Service struct {
 	// list means every request falls through to DefaultAccess.
 	Paths []PathRule `yaml:"paths,omitempty" json:"paths,omitempty"`
 
+	// Alternate is an optional second way in to the same service, with its
+	// own hosts and its own timed open/closed switch (see Alternate).
+	Alternate *Alternate `yaml:"alternate,omitempty" json:"alternate,omitempty"`
+
 	// Closed-page theming.
 	Message     string `yaml:"message" json:"message,omitempty"`
 	AccentColor string `yaml:"accent_color" json:"accent_color,omitempty"`
@@ -179,6 +185,116 @@ const (
 	// ModeForwardAuth guards the service via forward-auth instead of proxying it.
 	ModeForwardAuth = "forwardauth"
 )
+
+// Alternate is a service's alternate entry: extra hosts that reach the same
+// upstream under the same per-path rules, but gated by their own switch,
+// which is only ever opened for a limited time from the panel. It is
+// deliberately generic (hodor does not know why one would want it): the
+// label and description are shown next to the service in the panel.
+type Alternate struct {
+	Hosts       []string `yaml:"hosts" json:"hosts"`
+	Label       string   `yaml:"label,omitempty" json:"label,omitempty"`
+	Description string   `yaml:"description,omitempty" json:"description,omitempty"`
+}
+
+const (
+	// AlternateKeyPrefix starts the state-store key of every alternate
+	// entry ("alt/<service>"). Service names cannot contain "/" (see
+	// serviceNameRe) and Validate rejects group names that start with
+	// this prefix, so the key can never equal a service or group key.
+	AlternateKeyPrefix = "alt/"
+
+	maxAlternateHosts       = 8
+	maxHostLen              = 253
+	maxAlternateLabelLen    = 32
+	maxAlternateDescription = 500
+)
+
+// StateKey is the key of the service's open/closed switch in the state
+// store: its group name if it belongs to one (grouped services share one
+// switch), otherwise its own name.
+func (s *Service) StateKey() string {
+	if s.Group != "" {
+		return s.Group
+	}
+	return s.Name
+}
+
+// AlternateKey is the state-store key of the service's alternate entry.
+// It is never shared with a group or with the main entry. Only meaningful
+// when s.Alternate != nil.
+func (s *Service) AlternateKey() string { return AlternateKeyPrefix + s.Name }
+
+// NormalizeHost lowercases host and trims surrounding space: hostnames are
+// case-insensitive, so every host comparison and lookup goes through this.
+func NormalizeHost(host string) string { return strings.ToLower(strings.TrimSpace(host)) }
+
+// StateKeys returns the state keys and service names currently in c, for
+// state.Store.PurgeAbsent and pin.Manager.PurgeAbsent. An alternate entry's
+// key is live only while the service still declares an alternate, so
+// removing it from the configuration (and adding it back later) always
+// starts closed.
+func (c *Config) StateKeys() (stateKeys, serviceNames map[string]bool) {
+	stateKeys = make(map[string]bool, len(c.Services))
+	serviceNames = make(map[string]bool, len(c.Services))
+	for i := range c.Services {
+		svc := &c.Services[i]
+		serviceNames[svc.Name] = true
+		stateKeys[svc.StateKey()] = true
+		if svc.Alternate != nil {
+			stateKeys[svc.AlternateKey()] = true
+		}
+	}
+	return stateKeys, serviceNames
+}
+
+// validate checks the alternate block of service name and normalizes its
+// hosts. Host uniqueness across services is checked by the caller.
+func (a *Alternate) validate(name, mode string) error {
+	if mode != ModeProxy {
+		return fmt.Errorf("services[%s]: alternate requires mode %q", name, ModeProxy)
+	}
+	if len(a.Hosts) == 0 {
+		return fmt.Errorf("services[%s]: alternate.hosts is required", name)
+	}
+	if len(a.Hosts) > maxAlternateHosts {
+		return fmt.Errorf("services[%s]: alternate.hosts has more than %d entries", name, maxAlternateHosts)
+	}
+	for i, h := range a.Hosts {
+		h = NormalizeHost(h)
+		if h == "" || len(h) > maxHostLen || strings.ContainsAny(h, " \t\r\n/\\?#@:") || hasControl(h) {
+			return fmt.Errorf("services[%s]: alternate.hosts[%d]: %q is not a valid host name (no port, scheme or path)", name, i, a.Hosts[i])
+		}
+		a.Hosts[i] = h
+	}
+	a.Label = strings.TrimSpace(a.Label)
+	if utf8.RuneCountInString(a.Label) > maxAlternateLabelLen || hasControl(a.Label) {
+		return fmt.Errorf("services[%s]: alternate.label must be at most %d characters, without control characters", name, maxAlternateLabelLen)
+	}
+	a.Description = strings.TrimSpace(a.Description)
+	if utf8.RuneCountInString(a.Description) > maxAlternateDescription || hasControlExceptNewline(a.Description) {
+		return fmt.Errorf("services[%s]: alternate.description must be at most %d characters, without control characters", name, maxAlternateDescription)
+	}
+	return nil
+}
+
+func hasControl(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasControlExceptNewline(s string) bool {
+	for _, r := range s {
+		if r != '\n' && unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
 
 // serviceNameRe constrains service names: used as map keys, YAML
 // keys-ish identifiers and in URL paths/ids, so no whitespace or
@@ -392,10 +508,13 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("services[%s]: hosts is required", s.Name)
 		}
 		for _, h := range s.Hosts {
-			if owner, ok := hosts[h]; ok {
+			// Hosts are matched case-insensitively (see NormalizeHost), so
+			// duplicates are too.
+			key := NormalizeHost(h)
+			if owner, ok := hosts[key]; ok {
 				return fmt.Errorf("services[%s]: host %q already used by service %q", s.Name, h, owner)
 			}
-			hosts[h] = s.Name
+			hosts[key] = s.Name
 		}
 
 		switch s.Mode {
@@ -431,6 +550,18 @@ func (c *Config) Validate() error {
 			}
 		}
 
+		if s.Alternate != nil {
+			if err := s.Alternate.validate(s.Name, s.Mode); err != nil {
+				return err
+			}
+			for _, h := range s.Alternate.Hosts {
+				if owner, ok := hosts[h]; ok {
+					return fmt.Errorf("services[%s]: alternate host %q already used by service %q", s.Name, h, owner)
+				}
+				hosts[h] = s.Name
+			}
+		}
+
 		if s.PassBypassesClosed == nil {
 			b := true
 			s.PassBypassesClosed = &b
@@ -455,6 +586,11 @@ func (c *Config) Validate() error {
 	for i := range c.Services {
 		if g := c.Services[i].Group; g != "" {
 			groups[g] = true
+		}
+	}
+	for g := range groups {
+		if strings.HasPrefix(g, AlternateKeyPrefix) {
+			return fmt.Errorf("services: group name %q is invalid (the prefix %q is reserved)", g, AlternateKeyPrefix)
 		}
 	}
 	for name := range names {

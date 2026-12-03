@@ -17,6 +17,19 @@ type ServiceView struct {
 	Open     bool       `json:"open"`
 	Until    *time.Time `json:"until,omitempty"`
 	OpenedBy string     `json:"opened_by,omitempty"`
+	// Alternate is the state of the service's alternate entry; absent for
+	// a service without one, and never filled by /api/v1.
+	Alternate *AlternateView `json:"alternate,omitempty"`
+}
+
+// AlternateView is the JSON shape of ServiceView.Alternate.
+type AlternateView struct {
+	Label       string     `json:"label,omitempty"`
+	Description string     `json:"description,omitempty"`
+	Hosts       []string   `json:"hosts"`
+	Open        bool       `json:"open"`
+	Until       *time.Time `json:"until,omitempty"`
+	OpenedBy    string     `json:"opened_by,omitempty"`
 }
 
 // ServiceV1View is the JSON shape of GET /api/v1/services/{name}: the

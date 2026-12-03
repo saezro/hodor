@@ -112,6 +112,8 @@ func New(live *config.Live, st *state.Store, pins *pin.Manager, secret []byte, l
 	mux.HandleFunc("GET /api/services", s.handleServicesList)
 	mux.HandleFunc("POST /api/services/{name}/open", s.handleServiceOpen)
 	mux.HandleFunc("POST /api/services/{name}/close", s.handleServiceClose)
+	mux.HandleFunc("POST /api/services/{name}/alternate/open", s.handleAlternateOpen)
+	mux.HandleFunc("POST /api/services/{name}/alternate/close", s.handleAlternateClose)
 	mux.HandleFunc("GET /api/pins", s.handlePinsList)
 	mux.HandleFunc("POST /api/pins", s.handlePinsApprove)
 	mux.HandleFunc("GET /api/passes", s.handlePassesList)

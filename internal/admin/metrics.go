@@ -21,6 +21,20 @@ func (s *Server) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, "hodor_service_open{service=%q} %d\n", svc.Name, v)
 	}
 
+	_, _ = fmt.Fprintln(w, "# HELP hodor_service_alternate_open 1 if the service's alternate entry is currently open (only services that have one)")
+	_, _ = fmt.Fprintln(w, "# TYPE hodor_service_alternate_open gauge")
+	for i := range s.cfg().Services {
+		svc := &s.cfg().Services[i]
+		if svc.Alternate == nil {
+			continue
+		}
+		v := 0
+		if s.state.IsOpen(svc.AlternateKey()) {
+			v = 1
+		}
+		_, _ = fmt.Fprintf(w, "hodor_service_alternate_open{service=%q} %d\n", svc.Name, v)
+	}
+
 	_, _ = fmt.Fprintln(w, "# HELP hodor_passes_total number of device passes known (any state)")
 	_, _ = fmt.Fprintln(w, "# TYPE hodor_passes_total gauge")
 	_, _ = fmt.Fprintf(w, "hodor_passes_total %d\n", len(s.state.Passes()))

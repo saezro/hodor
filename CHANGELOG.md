@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Alternate entry per service (`alternate: {hosts, label, description}`,
+  proxy mode only): extra hosts to the same upstream and path rules, with
+  its own always-timed open/closed switch (only the configured `durations`
+  are accepted), opened from the panel in the
+  service's own row (`POST /api/services/{name}/alternate/open|close`).
+  Independent from the main entry and its group, never reachable through
+  `/api/v1`, API keys or the CLI; device passes and `/tv` pairing never
+  work through it. `GET /api/services` reports its state, `/metrics` adds
+  `hodor_service_alternate_open`, and the event log tells it apart. The
+  panel's service form edits it. Configs and `state.json` from 0.1.8 are
+  unaffected.
+
+### Changed
+
+- Host matching is now case-insensitive (hostnames are), and so is the
+  "host already used by another service" check: two services whose hosts
+  differ only by case are now rejected at load.
+
 ### Fixed
 
 - Admin panel: the 5s poll wiped a PIN being typed (and reset the duration
