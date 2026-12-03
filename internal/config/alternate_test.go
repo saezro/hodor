@@ -19,7 +19,7 @@ func TestAlternateValidation(t *testing.T) {
 		mutate  func(c *Config)
 		wantErr string // substring; "" = valid
 	}{
-		{"no alternate is fine", func(c *Config) {}, ""},
+		{"no alternate is fine", func(_ *Config) {}, ""},
 		{"valid", func(c *Config) { c.Services[0].Alternate = &Alternate{Hosts: []string{"geo.cf.example.com"}} }, ""},
 		{"valid with label and description", func(c *Config) {
 			c.Services[0].Alternate = &Alternate{Hosts: []string{"alt.example.com"}, Label: "Plan B", Description: "line one\nline two"}
